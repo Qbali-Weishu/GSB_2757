@@ -11,6 +11,8 @@ import os
 from datetime import datetime, timedelta
 from typing import Optional
 
+import pandas as pd
+
 # 添加 src 目录到模块搜索路径
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -290,12 +292,20 @@ def _print_rich_results(stats, trend, alerts, top_n=10):
                 else:
                     change_style = "white"
                 
+                # 处理变化比例显示
+                if isinstance(change_ratio, str):
+                    # 已经是字符串（如"暴增"）
+                    ratio_display = change_ratio
+                else:
+                    # 数字类型，格式化显示
+                    ratio_display = f"{change_ratio:+.2f}%"
+                
                 table.add_row(
                     issue_type,
                     str(change.get("上一周期数量", 0)),
                     str(change.get("当前周期数量", 0)),
                     f"[{change_style}]{change_num}[/{change_style}]",
-                    f"[{change_style}]{change_ratio:+.2f}%[/{change_style}]"
+                    f"[{change_style}]{ratio_display}[/{change_style}]"
                 )
             
             console.print(table)
@@ -320,12 +330,19 @@ def _print_rich_results(stats, trend, alerts, top_n=10):
                 "低": "bold blue"
             }.get(level, "white")
             
+            # 处理变化比例显示
+            change_ratio = alert.get("变化比例(%)", 0)
+            if isinstance(change_ratio, str):
+                ratio_display = change_ratio
+            else:
+                ratio_display = f"{change_ratio:.2f}%"
+            
             table.add_row(
                 f"[{level_style}]{level}[/{level_style}]",
                 alert.get("问题类型", ""),
                 str(alert.get("上一周期数量", 0)),
                 str(alert.get("当前周期数量", 0)),
-                f"{alert.get('变化比例(%)', 0):.2f}%"
+                ratio_display
             )
         
         console.print(table)
@@ -377,11 +394,19 @@ def _print_simple_results(stats, trend, alerts, top_n=10):
             print("-"*70)
             for issue_type, change in trend_changes.items():
                 change_num = change.get("变化数量", 0)
+                change_ratio = change.get("变化比例", 0)
+                
+                # 处理变化比例显示
+                if isinstance(change_ratio, str):
+                    ratio_display = change_ratio
+                else:
+                    ratio_display = f"{change_ratio:>+15.2f}%"
+                
                 print(f"{issue_type:<20}"
                       f"{change.get('上一周期数量', 0):>10}"
                       f"{change.get('当前周期数量', 0):>10}"
                       f"{change_num:>+10}"
-                      f"{change.get('变化比例', 0):>+15.2f}%")
+                      f"{ratio_display:>15}")
     
     # 预警信息
     print("\n⚠️ 预警信息:")
@@ -391,11 +416,17 @@ def _print_simple_results(stats, trend, alerts, top_n=10):
         print(f"{'预警级别':<10}{'问题类型':<20}{'上一周期':>10}{'当前周期':>10}{'变化比例(%)':>15}")
         print("-"*70)
         for alert in alerts:
+            change_ratio = alert.get("变化比例(%)", 0)
+            if isinstance(change_ratio, str):
+                ratio_display = change_ratio
+            else:
+                ratio_display = f"{change_ratio:>15.2f}%"
+            
             print(f"{alert.get('预警级别', '低'):<10}"
                   f"{alert.get('问题类型', ''):<20}"
                   f"{alert.get('上一周期数量', 0):>10}"
                   f"{alert.get('当前周期数量', 0):>10}"
-                  f"{alert.get('变化比例(%)', 0):>15.2f}%")
+                  f"{ratio_display:>15}")
     else:
         print("  未检测到预警")
 

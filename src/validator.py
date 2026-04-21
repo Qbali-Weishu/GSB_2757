@@ -3,6 +3,7 @@ import numpy as np
 from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime, timedelta
 import os
+import tempfile
 
 from src.config import DEFAULT_ISSUE_TYPES, get_issue_types
 from src.data_loader import DataLoader
@@ -189,8 +190,9 @@ class TicketValidator:
         }
         
         try:
-            # 生成测试文件
-            test_file = "/tmp/test_tickets.csv"
+            # 生成测试文件（使用系统临时目录）
+            temp_dir = tempfile.gettempdir()
+            test_file = os.path.join(temp_dir, f"test_tickets_{datetime.now().strftime('%Y%m%d%H%M%S')}.csv")
             self.simulator.generate_to_file(
                 file_path=test_file,
                 count=50,
@@ -722,9 +724,15 @@ class TicketValidator:
                         break
                 
                 if payment_alert:
+                    change_ratio = payment_alert.get('变化比例(%)', 0)
+                    if isinstance(change_ratio, str):
+                        ratio_display = change_ratio
+                    else:
+                        ratio_display = f"{change_ratio}%"
+                    
                     test_item1["详情"] = (
                         f"成功检测到预警: 支付问题, "
-                        f"变化比例: {payment_alert.get('变化比例(%)')}%, "
+                        f"变化比例: {ratio_display}, "
                         f"预警级别: {payment_alert.get('预警级别')}"
                     )
                 else:

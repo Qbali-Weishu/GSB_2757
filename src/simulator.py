@@ -3,6 +3,7 @@ import numpy as np
 from typing import Dict, List, Optional, Any
 from datetime import datetime, timedelta
 import random
+import uuid
 
 from src.config import DEFAULT_ISSUE_TYPES
 
@@ -207,9 +208,10 @@ class TicketSimulator:
             else:
                 description = f"用户反映{issue_type}相关问题"
             
-            # 生成工单
+            # 生成工单（使用UUID确保唯一性）
+            ticket_id = str(uuid.uuid4()).replace('-', '')[:16]  # 短UUID，16位
             ticket = {
-                "工单ID": f"TK{datetime.now().strftime('%Y%m%d')}{str(i+1).zfill(6)}",
+                "工单ID": f"TK{ticket_id.upper()}",
                 "日期": ticket_date.strftime('%Y-%m-%d %H:%M:%S'),
                 "问题描述": description,
                 "问题类型": issue_type

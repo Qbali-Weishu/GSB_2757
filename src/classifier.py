@@ -1,9 +1,14 @@
 import pandas as pd
 import numpy as np
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 import re
 
-from src.config import DEFAULT_ISSUE_TYPES, get_issue_types
+from src.config import (
+    DEFAULT_ISSUE_TYPES, 
+    get_issue_types, 
+    ISSUE_TYPE_PRIORITY,
+    save_user_keywords
+)
 
 
 class TicketClassifier:
@@ -17,26 +22,56 @@ class TicketClassifier:
             custom_config: 自定义问题类型配置文件路径
         """
         self.issue_types = get_issue_types(custom_config)
-        # 按关键词长度排序，优先匹配更长的关键词
-        self.sorted_issue_types = self._sort_keywords_by_length()
+        # 构建关键词到问题类型的映射（用于最长匹配）
+        self.keyword_to_type: Dict[str, str] = {}
+        self._build_keyword_mapping()
     
-    def _sort_keywords_by_length(self) -> Dict[str, List[str]]:
+    def _build_keyword_mapping(self) -> None:
         """
-        将关键词按长度排序，优先匹配更长的关键词
+        构建关键词到问题类型的映射
+        处理关键词冲突：
+        1. 优先使用更长的关键词
+        2. 相同长度时，优先使用优先级更高的问题类型
+        """
+        self.keyword_to_type = {}
         
-        Returns:
-            排序后的问题类型字典
-        """
-        sorted_types = {}
+        # 收集所有关键词及其类型
+        all_keywords: List[Tuple[str, str, int]] = []  # (关键词, 问题类型, 优先级)
+        
         for issue_type, keywords in self.issue_types.items():
-            # 按关键词长度降序排序
-            sorted_keywords = sorted(keywords, key=lambda x: len(x), reverse=True)
-            sorted_types[issue_type] = sorted_keywords
-        return sorted_types
+            if issue_type == "其他问题":
+                continue
+                
+            priority = ISSUE_TYPE_PRIORITY.get(issue_type, 1)
+            
+            for keyword in keywords:
+                if keyword:  # 跳过空关键词
+                    all_keywords.append((keyword, issue_type, priority))
+        
+        # 按关键词长度降序，优先级降序排序
+        # 这样在遍历时，更长的关键词、更高优先级的先处理
+        all_keywords.sort(key=lambda x: (-len(x[0]), -x[2]))
+        
+        # 构建映射，确保不会被更短的关键词覆盖
+        for keyword, issue_type, priority in all_keywords:
+            keyword_lower = keyword.lower()
+            # 只有当关键词不存在，或者已存在的关键词更短时，才更新
+            if keyword_lower not in self.keyword_to_type:
+                self.keyword_to_type[keyword_lower] = issue_type
+            else:
+                # 检查是否需要更新（相同长度时，优先级高的覆盖）
+                existing_type = self.keyword_to_type[keyword_lower]
+                existing_priority = ISSUE_TYPE_PRIORITY.get(existing_type, 1)
+                if priority > existing_priority:
+                    self.keyword_to_type[keyword_lower] = issue_type
     
     def classify_text(self, text: str) -> str:
         """
         对单条文本进行分类
+        使用全局最长匹配策略：
+        1. 找出所有匹配的关键词
+        2. 选择最长的关键词
+        3. 如果有多个相同长度的，选择优先级最高的
         
         Args:
             text: 问题描述文本
@@ -49,16 +84,22 @@ class TicketClassifier:
         
         text_lower = text.lower()
         
-        # 按顺序检查每个问题类型的关键词
-        for issue_type, keywords in self.sorted_issue_types.items():
-            if issue_type == "其他问题":
-                continue
-                
-            for keyword in keywords:
-                if keyword.lower() in text_lower:
-                    return issue_type
+        # 找出所有匹配的关键词及其长度和优先级
+        matched_keywords: List[Tuple[str, str, int, int]] = []  # (关键词, 类型, 长度, 优先级)
         
-        return "其他问题"
+        for keyword, issue_type in self.keyword_to_type.items():
+            if keyword in text_lower:
+                priority = ISSUE_TYPE_PRIORITY.get(issue_type, 1)
+                matched_keywords.append((keyword, issue_type, len(keyword), priority))
+        
+        if not matched_keywords:
+            return "其他问题"
+        
+        # 按长度降序，优先级降序排序
+        matched_keywords.sort(key=lambda x: (-x[2], -x[3]))
+        
+        # 返回最长匹配的类型
+        return matched_keywords[0][1]
     
     def classify_dataframe(self, 
                            df: pd.DataFrame, 
@@ -129,25 +170,39 @@ class TicketClassifier:
     
     def add_custom_keywords(self, 
                              issue_type: str, 
-                             keywords: List[str]) -> None:
+                             keywords: List[str],
+                             save_to_file: bool = True) -> bool:
         """
         为指定问题类型添加自定义关键词
         
         Args:
             issue_type: 问题类型
             keywords: 要添加的关键词列表
+            save_to_file: 是否保存到用户配置文件
+            
+        Returns:
+            是否成功
         """
         if issue_type not in self.issue_types:
             self.issue_types[issue_type] = []
         
         # 添加关键词并去重
         existing_keywords = self.issue_types[issue_type]
-        for keyword in keywords:
-            if keyword not in existing_keywords:
-                existing_keywords.append(keyword)
+        added_count = 0
         
-        # 重新排序
-        self.sorted_issue_types = self._sort_keywords_by_length()
+        for keyword in keywords:
+            if keyword and keyword not in existing_keywords:
+                existing_keywords.append(keyword)
+                added_count += 1
+        
+        # 重新构建关键词映射
+        self._build_keyword_mapping()
+        
+        # 保存到用户配置文件
+        if save_to_file and added_count > 0:
+            return save_user_keywords(issue_type, keywords)
+        
+        return added_count > 0
     
     def get_classification_details(self, 
                                     df: pd.DataFrame, 
@@ -174,14 +229,22 @@ class TicketClassifier:
                 return ""
             
             text_lower = text.lower()
-            for issue_type, keywords in self.sorted_issue_types.items():
-                if issue_type == "其他问题":
-                    continue
-                    
-                for keyword in keywords:
-                    if keyword.lower() in text_lower:
-                        return keyword
-            return ""
+            
+            # 找出所有匹配的关键词
+            matched_keywords: List[Tuple[str, int, int]] = []  # (关键词, 长度, 优先级)
+            
+            for keyword, issue_type in self.keyword_to_type.items():
+                if keyword in text_lower:
+                    priority = ISSUE_TYPE_PRIORITY.get(issue_type, 1)
+                    matched_keywords.append((keyword, len(keyword), priority))
+            
+            if not matched_keywords:
+                return ""
+            
+            # 按长度降序，优先级降序排序
+            matched_keywords.sort(key=lambda x: (-x[1], -x[2]))
+            
+            return matched_keywords[0][0]
         
         df_copy["匹配关键词"] = df_copy[desc_column].apply(find_matched_keyword)
         

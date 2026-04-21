@@ -2,6 +2,7 @@ import pandas as pd
 import numpy as np
 from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime, timedelta
+import math
 
 from src.config import DEFAULT_OUTPUT_CONFIG
 
@@ -84,6 +85,21 @@ class TicketAnalyzer:
         
         return result
     
+    def _format_week_period(self, grouper_obj) -> str:
+        """
+        格式化周周期为字符串
+        
+        Args:
+            grouper_obj: pd.Grouper 分组对象 (Timestamp)
+            
+        Returns:
+            格式化的周字符串，如 "2024-01-01 至 2024-01-07"
+        """
+        # grouper_obj 是每周的起始时间戳 (周一)
+        start_date = grouper_obj
+        end_date = start_date + timedelta(days=6)
+        return f"{start_date.strftime('%Y-%m-%d')} 至 {end_date.strftime('%Y-%m-%d')}"
+    
     def get_trend_analysis(self,
                            df: pd.DataFrame,
                            date_column: str,
@@ -112,27 +128,34 @@ class TicketAnalyzer:
         if len(df) == 0:
             return {"错误": "没有有效的日期数据"}
         
-        # 按周期分组
+        # 按周期分组 - 使用 pd.Grouper 避免跨年问题
         if self.trend_period == "week":
-            # 按周分组（周一为一周的开始）
-            df['周期'] = df[date_column].dt.to_period('W-MON')
+            # 使用 pd.Grouper 按周分组（周一为一周开始），支持跨年
+            df['周期'] = df.groupby(pd.Grouper(key=date_column, freq='W-MON')).ngroup()
+            # 获取每周的起始日期
+            week_starts = df.groupby(pd.Grouper(key=date_column, freq='W-MON'))[date_column].min()
+            # 创建周期到字符串的映射
+            period_map = {}
+            for i, (week_start, _) in enumerate(week_starts.items()):
+                period_map[i] = self._format_week_period(week_start)
+            # 映射周期编号到字符串
+            df['周期'] = df['周期'].map(period_map)
             period_label = "周"
         else:  # month
-            df['周期'] = df[date_column].dt.to_period('M')
+            # 使用 pd.Grouper 按月分组（ME = Month End，新版本pandas使用ME替代M）
+            df['周期'] = df.groupby(pd.Grouper(key=date_column, freq='ME')).ngroup()
+            # 获取每月的起始日期
+            month_starts = df.groupby(pd.Grouper(key=date_column, freq='ME'))[date_column].min()
+            # 创建周期到字符串的映射
+            period_map = {}
+            for i, (month_start, _) in enumerate(month_starts.items()):
+                period_map[i] = month_start.strftime('%Y-%m')
+            # 映射周期编号到字符串
+            df['周期'] = df['周期'].map(period_map)
             period_label = "月"
         
         # 按周期和问题类型统计
         trend_data = df.groupby(['周期', type_column]).size().reset_index(name='数量')
-        
-        # 转换周期为字符串格式
-        if self.trend_period == "week":
-            trend_data['周期'] = trend_data['周期'].apply(
-                lambda x: f"{x.start_time.strftime('%Y-%m-%d')} 至 {x.end_time.strftime('%Y-%m-%d')}"
-            )
-        else:
-            trend_data['周期'] = trend_data['周期'].apply(
-                lambda x: x.strftime('%Y-%m')
-            )
         
         # 创建透视表
         pivot_table = trend_data.pivot(
@@ -141,7 +164,7 @@ class TicketAnalyzer:
             values='数量'
         ).fillna(0).astype(int)
         
-        # 获取所有周期
+        # 获取所有周期（按时间顺序）
         periods = pivot_table.index.tolist()
         
         # 计算各类型的趋势变化
@@ -158,27 +181,27 @@ class TicketAnalyzer:
                 else:
                     change_ratio = float('inf') if current_count > 0 else 0
                 
+                # 处理无穷大的显示
+                if math.isinf(change_ratio):
+                    change_ratio_display = "暴增"
+                    change_ratio_value = float('inf')
+                else:
+                    change_ratio_display = round(change_ratio * 100, 2)
+                    change_ratio_value = change_ratio
+                
                 trend_changes[issue_type] = {
                     "周期": periods[-1],
                     "上一周期数量": previous_count,
                     "当前周期数量": current_count,
                     "变化数量": current_count - previous_count,
-                    "变化比例": round(change_ratio * 100, 2)
+                    "变化比例": change_ratio_display,
+                    "变化比例值": change_ratio_value
                 }
         
         # 按产品趋势分析
         product_trend = {}
         if product_column and product_column in df.columns:
             product_trend_data = df.groupby(['周期', product_column]).size().reset_index(name='数量')
-            
-            if self.trend_period == "week":
-                product_trend_data['周期'] = product_trend_data['周期'].apply(
-                    lambda x: f"{x.start_time.strftime('%Y-%m-%d')} 至 {x.end_time.strftime('%Y-%m-%d')}"
-                )
-            else:
-                product_trend_data['周期'] = product_trend_data['周期'].apply(
-                    lambda x: x.strftime('%Y-%m')
-                )
             
             product_pivot = product_trend_data.pivot(
                 index='周期', 
@@ -232,12 +255,25 @@ class TicketAnalyzer:
         alerts = []
         for issue_type, change_data in trend_changes.items():
             current_count = change_data.get("当前周期数量", 0)
-            change_ratio = change_data.get("变化比例", 0) / 100  # 转换为小数
+            # 使用变化比例值进行判断
+            change_ratio = change_data.get("变化比例值", 0)
+            change_ratio_display = change_data.get("变化比例", 0)
             
             # 检查是否达到预警条件
-            if (current_count >= self.min_count_threshold and 
-                change_ratio >= self.alert_threshold):
-                
+            # 对于暴增（从0到有），也需要检测
+            is_alert = False
+            
+            if math.isinf(change_ratio):
+                # 暴增情况：从0到有，且当前数量 >= 阈值
+                if current_count >= self.min_count_threshold:
+                    is_alert = True
+            else:
+                # 正常增长情况
+                if (current_count >= self.min_count_threshold and 
+                    change_ratio >= self.alert_threshold):
+                    is_alert = True
+            
+            if is_alert:
                 alerts.append({
                     "预警类型": "问题类型数量显著上升",
                     "问题类型": issue_type,
@@ -245,12 +281,18 @@ class TicketAnalyzer:
                     "上一周期数量": change_data.get("上一周期数量"),
                     "当前周期数量": current_count,
                     "变化数量": change_data.get("变化数量"),
-                    "变化比例(%)": change_data.get("变化比例"),
+                    "变化比例(%)": change_ratio_display,
                     "预警级别": self._get_alert_level(change_ratio)
                 })
         
-        # 按变化比例降序排序
-        alerts.sort(key=lambda x: x["变化比例(%)"], reverse=True)
+        # 按变化比例降序排序（暴增排前面）
+        def sort_key(alert):
+            ratio = alert["变化比例(%)"]
+            if ratio == "暴增":
+                return float('inf')
+            return ratio
+        
+        alerts.sort(key=sort_key, reverse=True)
         
         return alerts
     
@@ -264,7 +306,7 @@ class TicketAnalyzer:
         Returns:
             预警级别
         """
-        if change_ratio >= 1.0:  # 增长100%以上
+        if math.isinf(change_ratio) or change_ratio >= 1.0:  # 暴增或增长100%以上
             return "高"
         elif change_ratio >= 0.5:  # 增长50%以上
             return "中"
@@ -299,26 +341,28 @@ class TicketAnalyzer:
         if len(df) == 0:
             return {"错误": "没有有效的日期数据"}
         
-        # 按周期分组
+        # 按周期分组 - 使用 pd.Grouper
         if self.trend_period == "week":
-            df['周期'] = df[date_column].dt.to_period('W-MON')
+            # 使用 pd.Grouper 按周分组
+            df['周期'] = df.groupby(pd.Grouper(key=date_column, freq='W-MON')).ngroup()
+            week_starts = df.groupby(pd.Grouper(key=date_column, freq='W-MON'))[date_column].min()
+            period_map = {}
+            for i, (week_start, _) in enumerate(week_starts.items()):
+                period_map[i] = self._format_week_period(week_start)
+            df['周期'] = df['周期'].map(period_map)
             period_label = "周"
         else:
-            df['周期'] = df[date_column].dt.to_period('M')
+            # 使用 pd.Grouper 按月分组（ME = Month End，新版本pandas使用ME替代M）
+            df['周期'] = df.groupby(pd.Grouper(key=date_column, freq='ME')).ngroup()
+            month_starts = df.groupby(pd.Grouper(key=date_column, freq='ME'))[date_column].min()
+            period_map = {}
+            for i, (month_start, _) in enumerate(month_starts.items()):
+                period_map[i] = month_start.strftime('%Y-%m')
+            df['周期'] = df['周期'].map(period_map)
             period_label = "月"
         
         # 按产品、周期和问题类型统计
         product_type_data = df.groupby([product_column, '周期', type_column]).size().reset_index(name='数量')
-        
-        # 转换周期为字符串格式
-        if self.trend_period == "week":
-            product_type_data['周期'] = product_type_data['周期'].apply(
-                lambda x: f"{x.start_time.strftime('%Y-%m-%d')} 至 {x.end_time.strftime('%Y-%m-%d')}"
-            )
-        else:
-            product_type_data['周期'] = product_type_data['周期'].apply(
-                lambda x: x.strftime('%Y-%m')
-            )
         
         # 获取所有产品
         products = df[product_column].unique().tolist()

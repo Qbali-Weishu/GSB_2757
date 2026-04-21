@@ -1,5 +1,12 @@
 import os
+import json
 from typing import Dict, List, Optional
+
+# 用户配置文件路径（用户自定义关键词保存位置）
+USER_CONFIG_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "user_keywords.json"
+)
 
 # 预设问题类型和关键词配置
 DEFAULT_ISSUE_TYPES: Dict[str, List[str]] = {
@@ -17,12 +24,15 @@ DEFAULT_ISSUE_TYPES: Dict[str, List[str]] = {
         "操作失败", "操作异常", "无响应", "卡死", "冻结"
     ],
     "账户问题": [
-        "账户", "账号", "余额", "积分", "会员", "绑定", "解绑", "账户异常",
-        "账户冻结", "账户锁定", "积分异常", "积分不足", "会员到期", "会员充值"
+        "账户", "账号", "余额", "积分", "绑定", "解绑", "账户异常",
+        "账户冻结", "账户锁定", "积分异常", "积分不足", "会员到期", "会员充值",
+        "账户余额", "账户积分", "账户绑定", "账户锁定", "账户异常"
     ],
     "产品咨询": [
         "咨询", "询问", "了解", "怎么用", "如何使用", "使用方法", "功能介绍",
-        "产品功能", "使用教程", "操作指南", "帮助", "疑问", "问题"
+        "产品功能", "使用教程", "操作指南", "帮助", "疑问", 
+        "会员权益", "如何开通", "怎么开通", "有哪些", "是什么",
+        "咨询会员", "了解会员", "询问会员", "咨询功能", "了解功能"
     ],
     "服务投诉": [
         "投诉", "不满", "差评", "不满意", "服务差", "态度差", "处理慢",
@@ -37,6 +47,20 @@ DEFAULT_ISSUE_TYPES: Dict[str, List[str]] = {
         "退款申请", "售后处理", "退货审核", "换货审核", "退款审核"
     ],
     "其他问题": []
+}
+
+# 问题类型优先级（用于解决关键词冲突时的优先级）
+# 优先级高的类型优先匹配
+ISSUE_TYPE_PRIORITY: Dict[str, int] = {
+    "产品咨询": 10,    # 最高优先级，咨询类优先匹配
+    "服务投诉": 9,
+    "退换货问题": 8,
+    "物流问题": 7,
+    "支付问题": 6,
+    "登录问题": 5,
+    "功能故障": 4,
+    "账户问题": 3,
+    "其他问题": 1
 }
 
 # 默认输出配置
@@ -69,17 +93,93 @@ def get_issue_types(custom_config: Optional[str] = None) -> Dict[str, List[str]]
     Returns:
         问题类型配置字典
     """
+    result = DEFAULT_ISSUE_TYPES.copy()
+    
+    # 首先加载用户配置（如果存在）
+    if os.path.exists(USER_CONFIG_PATH):
+        try:
+            with open(USER_CONFIG_PATH, 'r', encoding='utf-8') as f:
+                user_types = json.load(f)
+                # 合并用户配置
+                for issue_type, keywords in user_types.items():
+                    if issue_type in result:
+                        existing = set(result[issue_type])
+                        existing.update(keywords)
+                        result[issue_type] = list(existing)
+                    else:
+                        result[issue_type] = keywords
+        except Exception as e:
+            print(f"警告: 加载用户配置失败: {e}")
+    
+    # 然后加载指定的自定义配置（如果有）
     if custom_config and os.path.exists(custom_config):
-        import json
-        with open(custom_config, 'r', encoding='utf-8') as f:
-            custom_types = json.load(f)
-            # 合并默认配置和自定义配置
-            result = DEFAULT_ISSUE_TYPES.copy()
-            for issue_type, keywords in custom_types.items():
-                if issue_type in result:
-                    result[issue_type].extend(keywords)
-                    result[issue_type] = list(set(result[issue_type]))
-                else:
-                    result[issue_type] = keywords
-            return result
-    return DEFAULT_ISSUE_TYPES
+        try:
+            with open(custom_config, 'r', encoding='utf-8') as f:
+                custom_types = json.load(f)
+                # 合并自定义配置
+                for issue_type, keywords in custom_types.items():
+                    if issue_type in result:
+                        existing = set(result[issue_type])
+                        existing.update(keywords)
+                        result[issue_type] = list(existing)
+                    else:
+                        result[issue_type] = keywords
+        except Exception as e:
+            print(f"警告: 加载自定义配置失败: {e}")
+    
+    return result
+
+
+def save_user_keywords(issue_type: str, keywords: List[str]) -> bool:
+    """
+    保存用户自定义关键词到配置文件
+    
+    Args:
+        issue_type: 问题类型
+        keywords: 要添加的关键词列表
+        
+    Returns:
+        是否保存成功
+    """
+    try:
+        # 加载现有配置
+        user_config = {}
+        if os.path.exists(USER_CONFIG_PATH):
+            with open(USER_CONFIG_PATH, 'r', encoding='utf-8') as f:
+                user_config = json.load(f)
+        
+        # 添加关键词
+        if issue_type not in user_config:
+            user_config[issue_type] = []
+        
+        # 去重
+        existing = set(user_config[issue_type])
+        existing.update(keywords)
+        user_config[issue_type] = list(existing)
+        
+        # 保存
+        with open(USER_CONFIG_PATH, 'w', encoding='utf-8') as f:
+            json.dump(user_config, f, ensure_ascii=False, indent=2)
+        
+        return True
+    except Exception as e:
+        print(f"保存用户配置失败: {e}")
+        return False
+
+
+def load_user_keywords() -> Dict[str, List[str]]:
+    """
+    加载用户自定义关键词
+    
+    Returns:
+        用户自定义关键词字典
+    """
+    if not os.path.exists(USER_CONFIG_PATH):
+        return {}
+    
+    try:
+        with open(USER_CONFIG_PATH, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except Exception as e:
+        print(f"加载用户配置失败: {e}")
+        return {}
