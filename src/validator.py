@@ -4,12 +4,67 @@ from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime, timedelta
 import os
 import tempfile
+import atexit
+import shutil
 
 from src.config import DEFAULT_ISSUE_TYPES, get_issue_types
 from src.data_loader import DataLoader
 from src.classifier import TicketClassifier
 from src.analyzer import TicketAnalyzer
 from src.simulator import TicketSimulator
+
+
+# 全局临时文件列表，用于退出时清理
+_temp_files: List[str] = []
+_temp_dirs: List[str] = []
+
+
+def _cleanup_temp_files():
+    """
+    清理临时文件和目录
+    在程序退出时自动调用
+    """
+    # 清理临时文件
+    for temp_file in _temp_files:
+        try:
+            if os.path.exists(temp_file):
+                os.remove(temp_file)
+        except Exception:
+            pass  # 忽略清理时的错误
+    
+    # 清理临时目录
+    for temp_dir in _temp_dirs:
+        try:
+            if os.path.exists(temp_dir):
+                shutil.rmtree(temp_dir, ignore_errors=True)
+        except Exception:
+            pass  # 忽略清理时的错误
+
+
+# 注册退出钩子
+atexit.register(_cleanup_temp_files)
+
+
+def _register_temp_file(file_path: str) -> None:
+    """
+    注册临时文件，以便退出时清理
+    
+    Args:
+        file_path: 临时文件路径
+    """
+    if file_path not in _temp_files:
+        _temp_files.append(file_path)
+
+
+def _register_temp_dir(dir_path: str) -> None:
+    """
+    注册临时目录，以便退出时清理
+    
+    Args:
+        dir_path: 临时目录路径
+    """
+    if dir_path not in _temp_dirs:
+        _temp_dirs.append(dir_path)
 
 
 class TicketValidator:
@@ -107,6 +162,17 @@ class TicketValidator:
                 test_item["详情"] = f"缺少列: {missing_columns}"
                 result["错误信息"].append(f"数据生成缺少列: {missing_columns}")
             
+            # 验证工单ID是否使用了完整UUID
+            if '工单ID' in df.columns:
+                sample_ids = df['工单ID'].head(5).tolist()
+                # UUID格式: TK + 36位UUID（含-）
+                for tid in sample_ids:
+                    if len(tid) < 38:  # TK + 36位UUID
+                        test_item["状态"] = "失败"
+                        test_item["详情"] = f"工单ID格式可能不正确: {tid}"
+                        result["错误信息"].append(f"工单ID格式可能不正确: {tid}")
+                        break
+            
             result["测试项"].append(test_item)
             
             # 测试2: 数据格式验证
@@ -190,9 +256,14 @@ class TicketValidator:
         }
         
         try:
-            # 生成测试文件（使用系统临时目录）
-            temp_dir = tempfile.gettempdir()
-            test_file = os.path.join(temp_dir, f"test_tickets_{datetime.now().strftime('%Y%m%d%H%M%S')}.csv")
+            # 创建临时目录
+            temp_dir = tempfile.mkdtemp(prefix="ticket_validator_")
+            _register_temp_dir(temp_dir)
+            
+            # 生成测试文件
+            test_file = os.path.join(temp_dir, f"test_tickets_{datetime.now().strftime('%Y%m%d%H%M%S%f')}.csv")
+            _register_temp_file(test_file)
+            
             self.simulator.generate_to_file(
                 file_path=test_file,
                 count=50,
@@ -296,10 +367,6 @@ class TicketValidator:
                 result["错误信息"].append(f"基本信息获取失败: {e}")
             
             result["测试项"].append(test_item4)
-            
-            # 清理测试文件
-            if os.path.exists(test_file):
-                os.remove(test_file)
             
             # 确定整体状态
             all_passed = all(item["状态"] == "通过" for item in result["测试项"])
@@ -525,9 +592,10 @@ class TicketValidator:
             }
             
             try:
-                # 创建按周分析的分析器
+                # 创建按周分析的分析器，测试不同的周起始日
                 weekly_analyzer = TicketAnalyzer(
                     trend_period="week",
+                    week_start="monday",
                     alert_threshold=0.3,
                     min_count_threshold=5
                 )

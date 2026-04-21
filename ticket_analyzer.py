@@ -35,6 +35,31 @@ try:
 except ImportError:
     RICH_AVAILABLE = False
 
+# 检查 openpyxl 依赖
+try:
+    import openpyxl
+    OPENPYXL_AVAILABLE = True
+except ImportError:
+    OPENPYXL_AVAILABLE = False
+
+
+def check_openpyxl_available() -> bool:
+    """
+    检查 openpyxl 是否可用
+    
+    Returns:
+        True 表示可用，False 表示不可用
+    """
+    global OPENPYXL_AVAILABLE
+    if not OPENPYXL_AVAILABLE:
+        print("\n错误: 保存 Excel 文件需要安装 openpyxl 库。")
+        print("请运行以下命令安装:")
+        print("  pip install openpyxl")
+        print("或:")
+        print("  pip install -r requirements.txt")
+        return False
+    return True
+
 
 def print_header():
     """打印程序头部"""
@@ -79,6 +104,11 @@ def create_parser():
     analyze_parser.add_argument('--file', '-f', required=True, help='工单数据文件路径（支持 .csv, .xlsx, .json）')
     analyze_parser.add_argument('--encoding', '-e', default='utf-8', help='文件编码格式（默认：utf-8）')
     analyze_parser.add_argument('--period', '-p', choices=['week', 'month'], default='week', help='趋势分析周期（默认：week）')
+    analyze_parser.add_argument('--week-start', '-ws', 
+        choices=['monday', 'mon', 'tuesday', 'tue', 'wednesday', 'wed', 
+                 'thursday', 'thu', 'friday', 'fri', 'saturday', 'sat', 'sunday', 'sun'],
+        default='monday', 
+        help='周起始日（默认：monday，可选：monday/mon, tuesday/tue, ..., sunday/sun）')
     analyze_parser.add_argument('--alert-threshold', '-at', type=float, default=0.3, help='预警阈值（比例，默认：0.3 即 30%）')
     analyze_parser.add_argument('--min-count', '-mc', type=int, default=5, help='预警最小数量阈值（默认：5）')
     analyze_parser.add_argument('--date-column', '-dc', help='日期列名（可选，自动识别）')
@@ -161,6 +191,7 @@ def cmd_analyze(args):
     print("\n[4/5] 统计分析...")
     analyzer = TicketAnalyzer(
         trend_period=args.period,
+        week_start=args.week_start,
         alert_threshold=args.alert_threshold,
         min_count_threshold=args.min_count
     )
@@ -583,6 +614,10 @@ def save_results(classified_df, stats, trend, alerts, output_path):
         classified_df.to_csv(output_path, index=False, encoding='utf-8-sig')
     elif output_path.endswith('.xlsx'):
         # 保存到 Excel，包含多个 sheet
+        if not check_openpyxl_available():
+            print("\n无法保存 Excel 文件，操作已取消。")
+            return
+        
         with pd.ExcelWriter(output_path, engine='openpyxl') as writer:
             # 分类数据
             classified_df.to_excel(writer, sheet_name='分类数据', index=False)

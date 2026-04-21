@@ -4,7 +4,7 @@ from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime, timedelta
 import math
 
-from src.config import DEFAULT_OUTPUT_CONFIG
+from src.config import DEFAULT_OUTPUT_CONFIG, WEEK_START_DAYS
 
 
 class TicketAnalyzer:
@@ -12,6 +12,7 @@ class TicketAnalyzer:
     
     def __init__(self, 
                  trend_period: str = "week",
+                 week_start: str = "monday",
                  alert_threshold: float = 0.3,
                  min_count_threshold: int = 5):
         """
@@ -19,12 +20,22 @@ class TicketAnalyzer:
         
         Args:
             trend_period: 趋势分析周期，可选 'week' 或 'month'
+            week_start: 周起始日，可选 'monday', 'tuesday', ..., 'sunday'（或缩写 'mon', 'tue' 等）
             alert_threshold: 预警阈值（比例）
             min_count_threshold: 预警最小数量阈值
         """
         self.trend_period = trend_period
         self.alert_threshold = alert_threshold
         self.min_count_threshold = min_count_threshold
+        
+        # 设置周起始日
+        self.week_start = week_start.lower()
+        if self.week_start not in WEEK_START_DAYS:
+            raise ValueError(
+                f"无效的周起始日: {week_start}。"
+                f"支持的选项: {', '.join(WEEK_START_DAYS.keys())}"
+            )
+        self.week_freq = WEEK_START_DAYS[self.week_start]
     
     def get_statistics(self, 
                        df: pd.DataFrame,
@@ -130,10 +141,10 @@ class TicketAnalyzer:
         
         # 按周期分组 - 使用 pd.Grouper 避免跨年问题
         if self.trend_period == "week":
-            # 使用 pd.Grouper 按周分组（周一为一周开始），支持跨年
-            df['周期'] = df.groupby(pd.Grouper(key=date_column, freq='W-MON')).ngroup()
+            # 使用 pd.Grouper 按周分组，支持配置周起始日，支持跨年
+            df['周期'] = df.groupby(pd.Grouper(key=date_column, freq=self.week_freq)).ngroup()
             # 获取每周的起始日期
-            week_starts = df.groupby(pd.Grouper(key=date_column, freq='W-MON'))[date_column].min()
+            week_starts = df.groupby(pd.Grouper(key=date_column, freq=self.week_freq))[date_column].min()
             # 创建周期到字符串的映射
             period_map = {}
             for i, (week_start, _) in enumerate(week_starts.items()):
@@ -343,9 +354,9 @@ class TicketAnalyzer:
         
         # 按周期分组 - 使用 pd.Grouper
         if self.trend_period == "week":
-            # 使用 pd.Grouper 按周分组
-            df['周期'] = df.groupby(pd.Grouper(key=date_column, freq='W-MON')).ngroup()
-            week_starts = df.groupby(pd.Grouper(key=date_column, freq='W-MON'))[date_column].min()
+            # 使用 pd.Grouper 按周分组，支持配置周起始日
+            df['周期'] = df.groupby(pd.Grouper(key=date_column, freq=self.week_freq)).ngroup()
+            week_starts = df.groupby(pd.Grouper(key=date_column, freq=self.week_freq))[date_column].min()
             period_map = {}
             for i, (week_start, _) in enumerate(week_starts.items()):
                 period_map[i] = self._format_week_period(week_start)

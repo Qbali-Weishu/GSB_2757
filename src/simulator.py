@@ -7,6 +7,31 @@ import uuid
 
 from src.config import DEFAULT_ISSUE_TYPES
 
+# 检查 openpyxl 依赖
+try:
+    import openpyxl
+    OPENPYXL_AVAILABLE = True
+except ImportError:
+    OPENPYXL_AVAILABLE = False
+
+
+def _check_openpyxl_available() -> bool:
+    """
+    检查 openpyxl 是否可用
+    
+    Returns:
+        True 表示可用，False 表示不可用
+    """
+    global OPENPYXL_AVAILABLE
+    if not OPENPYXL_AVAILABLE:
+        print("\n错误: 保存 Excel 文件需要安装 openpyxl 库。")
+        print("请运行以下命令安装:")
+        print("  pip install openpyxl")
+        print("或:")
+        print("  pip install -r requirements.txt")
+        return False
+    return True
+
 
 class TicketSimulator:
     """工单数据模拟器"""
@@ -208,8 +233,8 @@ class TicketSimulator:
             else:
                 description = f"用户反映{issue_type}相关问题"
             
-            # 生成工单（使用UUID确保唯一性）
-            ticket_id = str(uuid.uuid4()).replace('-', '')[:16]  # 短UUID，16位
+            # 生成工单（使用完整UUID确保唯一性，避免撞车）
+            ticket_id = str(uuid.uuid4())  # 完整UUID，如：550e8400-e29b-41d4-a716-446655440000
             ticket = {
                 "工单ID": f"TK{ticket_id.upper()}",
                 "日期": ticket_date.strftime('%Y-%m-%d %H:%M:%S'),
@@ -290,6 +315,10 @@ class TicketSimulator:
         if file_ext.endswith('.csv'):
             df.to_csv(file_path, index=False, encoding='utf-8-sig')
         elif file_ext.endswith('.xlsx'):
+            # 检查 openpyxl 依赖
+            if not _check_openpyxl_available():
+                print("\n无法保存 Excel 文件，操作已取消。")
+                return
             df.to_excel(file_path, index=False)
         elif file_ext.endswith('.json'):
             df.to_json(file_path, orient='records', force_ascii=False, indent=2)

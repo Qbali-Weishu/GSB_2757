@@ -63,9 +63,29 @@ ISSUE_TYPE_PRIORITY: Dict[str, int] = {
     "其他问题": 1
 }
 
+# 周起始日映射（用于 pd.Grouper）
+# W-MON = 周一开始，W-SUN = 周日开始
+WEEK_START_DAYS = {
+    "monday": "W-MON",     # 周一
+    "mon": "W-MON",
+    "tuesday": "W-TUE",    # 周二
+    "tue": "W-TUE",
+    "wednesday": "W-WED",  # 周三
+    "wed": "W-WED",
+    "thursday": "W-THU",   # 周四
+    "thu": "W-THU",
+    "friday": "W-FRI",     # 周五
+    "fri": "W-FRI",
+    "saturday": "W-SAT",   # 周六
+    "sat": "W-SAT",
+    "sunday": "W-SUN",     # 周日
+    "sun": "W-SUN",
+}
+
 # 默认输出配置
 DEFAULT_OUTPUT_CONFIG = {
     "trend_period": "week",  # 趋势分析周期：week 或 month
+    "week_start": "monday",  # 周起始日：默认周一
     "alert_threshold": 0.3,  # 预警阈值：数量上升比例超过此值则预警
     "min_count_threshold": 5,  # 预警最小数量：低于此值不预警
     "top_n": 10,  # 显示前N个问题类型
