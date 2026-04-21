@@ -1,12 +1,41 @@
 import os
 import json
+import sys
 from typing import Dict, List, Optional
 
+
+def get_user_config_path() -> str:
+    """
+    获取用户配置文件的系统标准路径
+    
+    根据不同操作系统返回标准配置目录：
+    - macOS: ~/Library/Application Support/TicketAnalyzer/user_keywords.json
+    - Linux: ~/.config/ticketanalyzer/user_keywords.json
+    - Windows: %APPDATA%/TicketAnalyzer/user_keywords.json
+    
+    Returns:
+        用户配置文件的完整路径
+    """
+    app_name = "TicketAnalyzer"
+    
+    if sys.platform == "darwin":  # macOS
+        config_dir = os.path.expanduser("~/Library/Application Support")
+        app_dir = os.path.join(config_dir, app_name)
+    elif sys.platform == "win32":  # Windows
+        config_dir = os.environ.get("APPDATA", os.path.expanduser("~"))
+        app_dir = os.path.join(config_dir, app_name)
+    else:  # Linux 及其他
+        config_dir = os.path.expanduser("~/.config")
+        app_dir = os.path.join(config_dir, app_name.lower())
+    
+    # 确保目录存在
+    os.makedirs(app_dir, exist_ok=True)
+    
+    return os.path.join(app_dir, "user_keywords.json")
+
+
 # 用户配置文件路径（用户自定义关键词保存位置）
-USER_CONFIG_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "user_keywords.json"
-)
+USER_CONFIG_PATH = get_user_config_path()
 
 # 预设问题类型和关键词配置
 DEFAULT_ISSUE_TYPES: Dict[str, List[str]] = {

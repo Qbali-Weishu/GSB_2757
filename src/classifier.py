@@ -3,6 +3,7 @@ import numpy as np
 from typing import Dict, List, Optional, Any, Tuple
 import re
 import os
+import time
 
 from src.config import (
     DEFAULT_ISSUE_TYPES, 
@@ -13,22 +14,33 @@ from src.config import (
 )
 
 
+# 默认的自动reload检查间隔（秒）
+# 避免每条记录都进行 stat 系统调用
+DEFAULT_RELOAD_CHECK_INTERVAL = 1.0  # 1秒
+
+
 class TicketClassifier:
     """工单自动分类器（优化版：使用正则预编译）"""
     
-    def __init__(self, custom_config: Optional[str] = None, auto_reload: bool = True):
+    def __init__(self, custom_config: Optional[str] = None, auto_reload: bool = True, 
+                 reload_check_interval: float = DEFAULT_RELOAD_CHECK_INTERVAL):
         """
         初始化分类器
         
         Args:
             custom_config: 自定义问题类型配置文件路径
             auto_reload: 是否启用自动reload（检测用户配置文件变化）
+            reload_check_interval: 自动reload的检查间隔（秒），避免每条记录都进行 stat 调用
         """
         self.custom_config = custom_config
         self.auto_reload = auto_reload
+        self.reload_check_interval = reload_check_interval
         
         # 存储用户配置文件的最后修改时间
         self._user_config_mtime: Optional[float] = None
+        
+        # 上次检查配置文件的时间（用于缓存，避免频繁 stat 调用）
+        self._last_check_time: float = 0.0
         
         # 初始化配置
         self.issue_types: Dict[str, List[str]] = {}
@@ -54,9 +66,18 @@ class TicketClassifier:
     def _check_and_reload(self) -> None:
         """
         检查用户配置文件是否变化，如果变化则自动reload
+        使用时间间隔缓存，避免每条记录都进行 stat 系统调用
         """
         if not self.auto_reload:
             return
+        
+        # 检查是否需要进行检查（时间间隔缓存）
+        current_time = time.time()
+        if current_time - self._last_check_time < self.reload_check_interval:
+            return
+        
+        # 更新上次检查时间
+        self._last_check_time = current_time
         
         # 检查用户配置文件是否存在且有变化
         if os.path.exists(USER_CONFIG_PATH):
